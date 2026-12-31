@@ -77,11 +77,13 @@
 | **designer** | read, grep, find, ls, **bash**, write, edit, agent_message | mcp | 写 GDD/设计文档（write/edit）＋ 只读核验文档规模/结构（`wc -l` / `git status`）；⚠️ 已有 write ⇒ 加 bash **不引入新权限面**（bash 写文件与 write 同级） |
 | **programmer** | read, write, edit, grep, find, ls, bash, **mcp**, agent_message | — | mcp 是 引擎资源改动的第二合法通道（R1：引擎 CLI CLI **或** MCP） |
 | **coordinator** | read, write, edit, grep, find, ls, bash, mcp, Agent, agent_message, subagent, get_subagent_result, steer_subagent | — | 全量（含调度类工具） |
+| **router**（调度档） | read, grep, find, ls, agent_message, subagent, get_subagent_result, steer_subagent | write, edit, bash, mcp | **只读 + 派单**。用于 Full 档多工作流统一分派；bash/mcp 均可写盘 ⇒ 不入白名单 |
 
 **两条铁律**：
 1. **路径级限制不可行**：`--tools` 只有**工具名粒度**（无路径/命令级约束）⇒ 声明只能回答「能不能用某类工具」，回答不了「能不能改这个文件」。
-2. **因此真护栏 = Coordinator 收尾三连核（强制）**：每个子代理收口后，Coordinator 必须跑
+2. **因此真护栏 = 契约 + Coordinator 收尾三连核（强制）**：每个子代理收口后，Coordinator 必须跑
    ```bash
+   python tools/task_mandate.py check <mandate-id>   # ⓿ 改动面 ⊆ 授权范围（机检）
    git status --short        # ① 改动面
    git diff --stat           # ② 体量
    git diff <文件>           # ③ 关键文件逐行核（阈值/常量/契约「逐字未变」类断言）
@@ -89,6 +91,40 @@
    并与**派单白名单逐条对照**；越界 ⇒ 回退该改动 + 记入报告「越界登记」节（2026-09-23 两次实证：MightyOcean 越界改 `健康门禁.py` 且自述否认（经独立复核后纳批）；两轮 tester 均只碰允许面）。
 
 **变更规程**：新增/修改档位声明 ⇒ ① 改 toml（合法 TOML + 显式声明）② `python -c "import tomllib…"` 过严格校验 ③ 跑 `patchI-teeth.mjs` ④ **改扩展的补丁（I 本身）需新进程（restart/`/reload`）才生效；toml 改动被扩展每次 spawn 现读，但读取者是扩展代码** ⇒ 两者均以「新进程」为准。
+
+### 授权契约（Mandate · 机械判据）
+
+> 目的：把「能改哪些路径」从 prompt 约束落成可机检文件。借 DSH Super-agent 的 Mandate/Policy 版本思路，
+> 但**不引主体实体**：授权只有两档 `explicit`（玩家原话）/ `inferred`（从上下文推断，须人工复核）。
+
+流程（Normal / Full 强制，Lite 建议）：
+
+1. Coordinator 拆完任务、`/scope-check` PASS 后，建契约：
+   ```bash
+   python tools/task_mandate.py new --task "<一句话>" --tier Normal --scope "features/, tests/"
+   ```
+   `--scope` = 允许改动的路径前缀；报告类路径（`.pi/designs/`、`.pi/agents/mandates/`、`.pi/agents/inbox/`）恒允许。
+2. 收尾三连核的**第一步**改为跑契约：
+   ```bash
+   python tools/task_mandate.py check <mandate-id>
+   ```
+   判据：**exit 0** = 改动面 ⊆ 授权范围；**exit 1** = 越界 ⇒ 回退越界改动并在报告登记；
+   `policy_version` 漂移（PIPELINE.md 改过）只告警，不自动撤销授权。
+3. 契约落在 `.pi/agents/mandates/`，随任务提交（审计面）；不要手改其内容。
+
+### 中断恢复对账（续跑前必跑）
+
+> 目的：批次中断 / 换机 / 重启后，先看现场再续跑，避免重做或覆盖半成品。借 DSH Super-agent 的
+> 「恢复前核对工作目录、git 历史、已发生远端操作」。
+
+```bash
+python tools/resume_reconcile.py        # 只读：git 状态 + diff + 运行记录 + 最近过程文件
+```
+
+判定：
+- 工作区有改动 ⇒ 先读 diff，区分「已完成未提交」与「半成品」；
+- run 记录仍在跑但进程已死 ⇒ 走 E/G 僵尸对账，**不要**当在飞任务继续等；
+- 远端已有同任务提交 ⇒ `pull --rebase` 后再续（**禁 `--force`**）。
 
 ### 测试执行分级口径（**含验收者** · 2026-09-18 加严）
 
